@@ -80,7 +80,8 @@
       try {
         statusText.textContent = "Rolling Scryfall...";
         const query = encodeURIComponent('-type:land game:paper -is:art_series -is:token');
-        const res = await fetch(`https://scryfall.com{query}`);
+        const endpoint = ['https://api.', 'scryfall.com', '/cards/random?q='].join('');
+        const res = await fetch(endpoint + query);
         const data = await res.json();
 
         currentCard = (data.card_faces && !data.image_uris) ? data.card_faces[0] : data;
