@@ -25,7 +25,7 @@
     <button id="btn-print" disabled>3. Print Card</button>
   </div>
 
-  <div id="status">Printer: Not connected (v4)</div>
+  <div id="status">Printer: Not connected (v5)</div>
   <img id="card-preview" crossorigin="anonymous" alt="Rolled Card">
 
   <script>
@@ -79,7 +79,7 @@
     btnRoll.addEventListener('click', async () => {
       try {
         statusText.textContent = "Rolling Scryfall...";
-        const query = encodeURIComponent('-type:land game:paper -is:art_series -is:token');
+        const query = encodeURIComponent('-type:land legal:vintage');
         const url = ['https:', '', 'api.' + 'scryfall.com', 'cards', 'random?q=' + query].join('/');
         const res = await fetch(url, {
           headers: { 'Accept': 'application/json' }
