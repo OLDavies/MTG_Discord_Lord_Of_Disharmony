@@ -25,7 +25,7 @@
     <button id="btn-print" disabled>3. Print Card</button>
   </div>
 
-  <div id="status">Printer: Not connected (v3)</div>
+  <div id="status">Printer: Not connected (v4)</div>
   <img id="card-preview" crossorigin="anonymous" alt="Rolled Card">
 
   <script>
@@ -80,12 +80,9 @@
       try {
         statusText.textContent = "Rolling Scryfall...";
         const query = encodeURIComponent('-type:land game:paper -is:art_series -is:token');
-        const host = 'https://scryfall.com';
-        const path = '/cards/random?q=';
-        const res = await fetch(`https://${host}${path}${query}`, {
-          headers: {
-            'Accept': 'application/json'
-          }
+        const url = ['https:', '', 'api.' + 'scryfall.com', 'cards', 'random?q=' + query].join('/');
+        const res = await fetch(url, {
+          headers: { 'Accept': 'application/json' }
         });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = await res.json();
