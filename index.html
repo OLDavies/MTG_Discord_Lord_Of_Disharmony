@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Discord, Lord of Disharmony</title>
+  <style>
+    body { font-family: system-ui, sans-serif; background: #18181b; color: #f4f4f5; text-align: center; padding: 16px; margin: 0; }
+    .controls { display: flex; flex-direction: column; gap: 10px; max-width: 360px; margin: 0 auto 16px; }
+    button { padding: 14px; font-size: 16px; font-weight: bold; border: none; border-radius: 8px; cursor: pointer; }
+    #btn-connect { background: #3f3f46; color: #fff; }
+    #btn-connect.connected { background: #15803d; }
+    #btn-roll { background: #dc2626; color: #fff; }
+    #btn-print { background: #2563eb; color: #fff; }
+    #btn-print:disabled { background: #27272a; color: #71717a; cursor: not-allowed; }
+    #card-preview { max-width: 300px; border-radius: 14px; box-shadow: 0 8px 24px rgba(0,0,0,0.6); display: none; margin: 0 auto; }
+    #status { font-size: 14px; color: #a1a1aa; margin-bottom: 12px; }
+  </style>
+</head>
+<body>
+
+  <div class="controls">
+    <button id="btn-connect">1. Connect Bluetooth Printer</button>
+    <button id="btn-roll">2. Roll Random Nonland</button>
+    <button id="btn-print" disabled>3. Print Card</button>
+  </div>
+
+  <div id="status">Printer: Not connected</div>
+  <img id="card-preview" crossorigin="anonymous" alt="Rolled Card">
+
+  <script>
+    let printCharacteristic = null;
+    let currentCard = null;
+    const PRINTER_WIDTH = 384;
+
+    const btnConnect = document.getElementById('btn-connect');
+    const btnRoll = document.getElementById('btn-roll');
+    const btnPrint = document.getElementById('btn-print');
+    const statusText = document.getElementById('status');
+    const cardPreview = document.getElementById('card-preview');
+
+    btnConnect.addEventListener('click', async () => {
+      try {
+        statusText.textContent = "Scanning for Bluetooth printers...";
+        const device = await navigator.bluetooth.requestDevice({
+          acceptAllDevices: true,
+          optionalServices: [
+            '000018f0-0000-1000-8000-00805f9b34fb',
+            'e7810a71-73ae-499d-8c15-faa9aef0c3f2',
+            '49535343-fe7d-4ae5-8fa9-9fafd205e455'
+          ]
+        });
+
+        const server = await device.gatt.connect();
+        const services = await server.getPrimaryServices();
+
+        for (const service of services) {
+          const chars = await service.getCharacteristics();
+          for (const char of chars) {
+            if (char.properties.write || char.properties.writeWithoutResponse) {
+              printCharacteristic = char;
+              break;
+            }
+          }
+          if (printCharacteristic) break;
+        }
+
+        if (!printCharacteristic) throw new Error("No writable print channel found.");
+
+        btnConnect.textContent = `Connected: ${device.name || 'Printer'}`;
+        btnConnect.classList.add('connected');
+        statusText.textContent = "Printer ready!";
+        updatePrintButton();
+      } catch (err) {
+        statusText.textContent = `Connection failed: ${err.message}`;
+      }
+    });
+
+    btnRoll.addEventListener('click', async () => {
+      try {
+        statusText.textContent = "Rolling Scryfall...";
+        const query = encodeURIComponent('-type:land game:paper -is:art_series -is:token');
+        const res = await fetch(`https://scryfall.com{query}`);
+        const data = await res.json();
+
+        currentCard = (data.card_faces && !data.image_uris) ? data.card_faces[0] : data;
+
+        if (currentCard.image_uris?.normal) {
+          cardPreview.src = currentCard.image_uris.normal;
+          cardPreview.style.display = 'block';
+        }
+
+        statusText.textContent = `Rolled: ${currentCard.name} ${currentCard.mana_cost || ''}`;
+        updatePrintButton();
+      } catch (err) {
+        statusText.textContent = "Error fetching card from Scryfall.";
+      }
+    });
+
+    function updatePrintButton() {
+      btnPrint.disabled = !(printCharacteristic && currentCard);
+    }
+
+    btnPrint.addEventListener('click', async () => {
+      if (!printCharacteristic || !currentCard) return;
+      btnPrint.disabled = true;
+      statusText.textContent = "Printing...";
+
+      try {
+        const enc = new TextEncoder();
+        const chunks = [];
+
+        chunks.push(new Uint8Array([0x1B, 0x40]));
+        chunks.push(new Uint8Array([0x1B, 0x45, 0x01]));
+        chunks.push(enc.encode(`${currentCard.name}  ${currentCard.mana_cost || ''}\n`));
+        chunks.push(new Uint8Array([0x1B, 0x45, 0x00]));
+        chunks.push(enc.encode("-".repeat(32) + "\n"));
+
+        if (currentCard.image_uris?.art_crop) {
+          const rasterBytes = await imageToEscPosRaster(currentCard.image_uris.art_crop);
+          chunks.push(rasterBytes);
+        }
+
+        chunks.push(new Uint8Array([0x1B, 0x45, 0x01]));
+        chunks.push(enc.encode(`${currentCard.type_line}\n`));
+        chunks.push(new Uint8Array([0x1B, 0x45, 0x00]));
+        chunks.push(enc.encode(`${currentCard.oracle_text || ''}\n`));
+
+        if (currentCard.power !== undefined) {
+          chunks.push(new Uint8Array([0x1B, 0x61, 0x02]));
+          chunks.push(new Uint8Array([0x1B, 0x45, 0x01]));
+          chunks.push(enc.encode(`[${currentCard.power}/${currentCard.toughness}]\n`));
+          chunks.push(new Uint8Array([0x1B, 0x61, 0x00]));
+        } else if (currentCard.loyalty !== undefined) {
+          chunks.push(new Uint8Array([0x1B, 0x61, 0x02]));
+          chunks.push(new Uint8Array([0x1B, 0x45, 0x01]));
+          chunks.push(enc.encode(`[Loyalty: ${currentCard.loyalty}]\n`));
+          chunks.push(new Uint8Array([0x1B, 0x61, 0x00]));
+        }
+
+        chunks.push(enc.encode("\n\n\n\n"));
+
+        const payload = concatUint8Arrays(chunks);
+        const MTU = 100;
+        for (let i = 0; i < payload.length; i += MTU) {
+          await printCharacteristic.writeValue(payload.slice(i, i + MTU));
+        }
+
+        statusText.textContent = `Printed ${currentCard.name}!`;
+      } catch (err) {
+        statusText.textContent = `Print failed: ${err.message}`;
+      } finally {
+        btnPrint.disabled = false;
+      }
+    });
+
+    function imageToEscPosRaster(url) {
+      return new Promise((resolve, reject) => {
+        const img = new Image();
+        img.crossOrigin = "anonymous";
+        img.onload = () => {
+          const canvas = document.createElement('canvas');
+          const height = Math.round((img.height / img.width) * PRINTER_WIDTH);
+          canvas.width = PRINTER_WIDTH;
+          canvas.height = height;
+          const ctx = canvas.getContext('2d');
+          ctx.drawImage(img, 0, 0, PRINTER_WIDTH, height);
+
+          const imgData = ctx.getImageData(0, 0, PRINTER_WIDTH, height);
+          const gray = new Float32Array(PRINTER_WIDTH * height);
+
+          for (let i = 0; i < gray.length; i++) {
+            const idx = i * 4;
+            gray[i] = 0.299 * imgData.data[idx] + 0.587 * imgData.data[idx + 1] + 0.114 * imgData.data[idx + 2];
+          }
+
+          for (let y = 0; y < height; y++) {
+            for (let x = 0; x < PRINTER_WIDTH; x++) {
+              const i = y * PRINTER_WIDTH + x;
+              const oldPixel = gray[i];
+              const newPixel = oldPixel < 128 ? 0 : 255;
+              gray[i] = newPixel;
+              const err = oldPixel - newPixel;
+              if (x + 1 < PRINTER_WIDTH) gray[i + 1] += err * 7 / 16;
+              if (y + 1 < height) {
+                if (x > 0) gray[i + PRINTER_WIDTH - 1] += err * 3 / 16;
+                gray[i + PRINTER_WIDTH] += err * 5 / 16;
+                if (x + 1 < PRINTER_WIDTH) gray[i + PRINTER_WIDTH + 1] += err * 1 / 16;
+              }
+            }
+          }
+
+          const widthBytes = PRINTER_WIDTH / 8;
+          const header = new Uint8Array([
+            0x1D, 0x76, 0x30, 0x00,
+            widthBytes & 0xFF, (widthBytes >> 8) & 0xFF,
+            height & 0xFF, (height >> 8) & 0xFF
+          ]);
+          const body = new Uint8Array(widthBytes * height);
+
+          for (let y = 0; y < height; y++) {
+            for (let xb = 0; xb < widthBytes; xb++) {
+              let byte = 0;
+              for (let bit = 0; bit < 8; bit++) {
+                if (gray[y * PRINTER_WIDTH + xb * 8 + bit] === 0) {
+                  byte |= (1 << (7 - bit));
+                }
+              }
+              body[y * widthBytes + xb] = byte;
+            }
+          }
+
+          resolve(concatUint8Arrays([header, body]));
+        };
+        img.onerror = reject;
+        img.src = url;
+      });
+    }
+
+    function concatUint8Arrays(arrays) {
+      const total = arrays.reduce((acc, a) => acc + a.length, 0);
+      const out = new Uint8Array(total);
+      let offset = 0;
+      for (const a of arrays) {
+        out.set(a, offset);
+        offset += a.length;
+      }
+      return out;
+    }
+  </script>
+</body>
+</html>
